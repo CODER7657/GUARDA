@@ -18,7 +18,7 @@ defmodule GuardaWeb.AsyncQueryController do
          {:ok, module} <- resolve_module(provider_type) do
       callback_url = Map.get(params, "callback_url")
       query_params = Map.get(params, "params", [])
-      user = extract_user(conn)
+      user = conn.assigns[:current_user]
 
       case Guarda.AsyncQuery.submit(module, provider_type, config, query, query_params, callback_url, user) do
         {:ok, query_id} ->
@@ -69,15 +69,6 @@ defmodule GuardaWeb.AsyncQueryController do
     case Map.get(@allowed_providers, type) do
       nil -> {:error, "Unknown provider"}
       m -> {:ok, m}
-    end
-  end
-
-  defp extract_user(conn) do
-    case Map.get(conn.assigns, :current_user) do
-      nil -> "anonymous"
-      u when is_binary(u) -> u
-      u when is_map(u) -> Map.get(u, "user_id", "unknown")
-      _ -> "unknown"
     end
   end
 end

@@ -104,14 +104,15 @@ defmodule Guarda.AsyncQuery do
   # --- Private ---
 
   defp execute_async(query_id, provider_module, provider_type, config, query, params, callback_url, user) do
-    start_time = System.monotonic_time(:millisecond)
-
     result =
       case Guarda.ProviderSupervisor.start_provider(provider_module, config) do
         {:ok, pid} ->
           try do
             query_payload = build_query_payload(provider_module, query, params)
-            GenServer.call(pid, {:execute_query, query_payload}, 60_000)
+
+            Guarda.AuditLog.track(user, provider_type, query, fn ->
+              GenServer.call(pid, {:execute_query, query_payload}, 60_000)
+            end)
           catch
             :exit, {:timeout, _} -> {:error, "Query timed out"}
             kind, reason -> {:error, "#{kind}: #{inspect(reason)}"}
@@ -120,21 +121,18 @@ defmodule Guarda.AsyncQuery do
           end
 
         {:error, reason} ->
+          Guarda.AuditLog.log_query(user, provider_type, query, 0, :error, %{reason: reason})
           {:error, "Failed to start provider: #{inspect(reason)}"}
       end
-
-    duration = System.monotonic_time(:millisecond) - start_time
 
     # Update status in ETS
     case result do
       {:ok, data} ->
         update_status(query_id, :completed, data, nil)
-        Guarda.AuditLog.log_query(user, provider_type, inspect(query), duration, :ok)
         deliver_webhook(callback_url, query_id, :completed, data)
 
       {:error, reason} ->
         update_status(query_id, :failed, nil, inspect(reason))
-        Guarda.AuditLog.log_query(user, provider_type, inspect(query), duration, :error)
         deliver_webhook(callback_url, query_id, :failed, %{error: inspect(reason)})
     end
   end

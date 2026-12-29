@@ -25,8 +25,10 @@ defmodule GuardaWeb.StreamController do
     end
   end
 
-  defp stream_results(conn, module, _provider_type, config, query, params) do
+  defp stream_results(conn, module, provider_type, config, query, params) do
     batch_size = Map.get(params, "batch_size", "100") |> to_integer()
+
+    user = conn.assigns[:current_user]
 
     case Guarda.ProviderSupervisor.start_provider(module, config) do
       {:ok, pid} ->
@@ -42,7 +44,10 @@ defmodule GuardaWeb.StreamController do
             query
           end
 
-          result = GenServer.call(pid, {:execute_query, query_payload}, 60_000)
+          result =
+            Guarda.AuditLog.track(user, provider_type, query, fn ->
+              GenServer.call(pid, {:execute_query, query_payload}, 60_000)
+            end)
 
           case result do
             {:ok, %{data: %{columns: columns, rows: rows}}} ->
@@ -90,9 +95,11 @@ defmodule GuardaWeb.StreamController do
         end
 
       {:error, :at_capacity} ->
+        Guarda.AuditLog.log_query(user, provider_type, query, 0, :error, %{reason: "at capacity"})
         conn |> put_status(503) |> json(%{error: "At capacity"})
 
       {:error, reason} ->
+        Guarda.AuditLog.log_query(user, provider_type, query, 0, :error, %{reason: reason})
         conn |> put_status(502) |> json(%{error: inspect(reason)})
     end
   end

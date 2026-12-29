@@ -18,7 +18,7 @@ defmodule GuardaWeb.NLQueryController do
           case Guarda.NLQuery.translate(question, schema, provider_type, opts) do
             {:ok, sql} ->
               # Execute the generated SQL
-              case execute_sql(module, config, sql) do
+              case Guarda.AuditLog.track(conn.assigns[:current_user], provider_type, sql, fn -> execute_sql(module, config, sql) end) do
                 {:ok, data} ->
                   json(conn, %{status: "success", generated_sql: sql, data: data})
                 {:error, reason} ->

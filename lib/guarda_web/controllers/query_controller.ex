@@ -50,6 +50,8 @@ defmodule GuardaWeb.QueryController do
       if use_cache do
         case Guarda.QueryCache.get(provider_type, config, query, query_params) do
           {:ok, cached_result} ->
+            Guarda.AuditLog.log_query(conn.assigns[:current_user], provider_type, query, 0, :ok, %{cached: true})
+
             conn
             |> put_resp_header("x-cache", "HIT")
             |> put_status(:ok)
@@ -181,7 +183,7 @@ defmodule GuardaWeb.QueryController do
   end
 
   defp do_execute(conn, provider_module, provider_type, config, query, params) do
-    user = extract_user(conn)
+    user = conn.assigns[:current_user]
     start_time = System.monotonic_time(:millisecond)
 
     case Guarda.ProviderSupervisor.start_provider(provider_module, config) do
@@ -193,26 +195,26 @@ defmodule GuardaWeb.QueryController do
 
           case result do
             {:ok, data} ->
-              Guarda.AuditLog.log_query(user, provider_type, inspect(query), duration, :ok)
+              Guarda.AuditLog.log_query(user, provider_type, query, duration, :ok)
               Guarda.HealthMonitor.record_query(provider_type, duration, :ok)
               {:ok, data}
 
             {:error, reason} ->
-              Guarda.AuditLog.log_query(user, provider_type, inspect(query), duration, :error, %{reason: inspect(reason)})
+              Guarda.AuditLog.log_query(user, provider_type, query, duration, :error, %{reason: reason})
               Guarda.HealthMonitor.record_query(provider_type, duration, :error)
               {:error, :unprocessable_entity, %{status: "error", error: inspect(reason)}}
           end
         catch
           :exit, {:timeout, _} ->
             duration = System.monotonic_time(:millisecond) - start_time
-            Guarda.AuditLog.log_query(user, provider_type, inspect(query), duration, :error, %{reason: "timeout"})
+            Guarda.AuditLog.log_query(user, provider_type, query, duration, :error, %{reason: "timeout"})
             Guarda.HealthMonitor.record_query(provider_type, duration, :error)
             {:error, :gateway_timeout, %{status: "error", error: "Query timed out after #{div(@query_timeout, 1000)}s"}}
 
           kind, reason ->
             duration = System.monotonic_time(:millisecond) - start_time
             Logger.error("Query execution crashed: #{kind} - #{inspect(reason)}")
-            Guarda.AuditLog.log_query(user, provider_type, inspect(query), duration, :error, %{reason: "crash"})
+            Guarda.AuditLog.log_query(user, provider_type, query, duration, :error, %{reason: "crash"})
             Guarda.HealthMonitor.record_query(provider_type, duration, :error)
             {:error, :internal_server_error, %{status: "error", error: "Internal server error"}}
         after
@@ -220,9 +222,12 @@ defmodule GuardaWeb.QueryController do
         end
 
       {:error, :at_capacity} ->
+        Guarda.AuditLog.log_query(user, provider_type, query, 0, :error, %{reason: "at capacity"})
         {:error, :service_unavailable, %{status: "error", error: "Server at capacity. Please retry later."}}
 
       {:error, reason} ->
+        duration = System.monotonic_time(:millisecond) - start_time
+        Guarda.AuditLog.log_query(user, provider_type, query, duration, :error, %{reason: reason})
         {:error, :bad_gateway, %{status: "error", error: "Failed to connect to provider: #{inspect(reason)}"}}
     end
   end
@@ -236,14 +241,4 @@ defmodule GuardaWeb.QueryController do
   end
 
   defp build_query_payload(_module, query, _params), do: query
-
-  # Extract the authenticated user identity from the connection (set by AuthPlug)
-  defp extract_user(conn) do
-    case Map.get(conn.assigns, :current_user) do
-      nil -> "anonymous"
-      user when is_binary(user) -> user
-      user when is_map(user) -> Map.get(user, "user_id", Map.get(user, :user_id, "unknown"))
-      _ -> "unknown"
-    end
-  end
 end

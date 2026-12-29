@@ -28,7 +28,7 @@ defmodule GuardaWeb.FederatedController do
          {:ok, join_on} <- parse_join_on(params) do
       join_type = parse_join_type(Map.get(params, "join_type", "inner"))
 
-      case Guarda.Federation.Join.execute(left, right, join_on, join_type) do
+      case Guarda.Federation.Join.execute(left, right, join_on, join_type, conn.assigns[:current_user]) do
         {:ok, result} ->
           json(conn, %{status: "success", data: result})
         {:error, reason} ->
@@ -47,7 +47,7 @@ defmodule GuardaWeb.FederatedController do
           nil -> {:error, "Unknown provider '#{p}' in #{side}"}
           module ->
             config = Guarda.ConfigHelper.safe_atomize_config(c)
-            {:ok, %{module: module, config: config, query: q, alias: Map.get(s, "alias", side)}}
+            {:ok, %{provider: p, module: module, config: config, query: q, alias: Map.get(s, "alias", side)}}
         end
       _ -> {:error, "Missing or invalid '#{side}' field"}
     end
