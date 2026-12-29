@@ -64,6 +64,25 @@ The gateway proxy routes are entirely protected by a consolidated native pipelin
 1. Uses API Key (`x-api-key`) validation mapped directly against the underlying ETS security tables.
 2. Uses standard OAuth Bearer JSON Web Tokens (`JWT`). Signatures and expirations are strictly validated natively using `Phoenix.Token` (backed safely by `Plug.Crypto` cryptography) to ensure only verified Institutional Researchers or registered AI Agents have access.
 
+## Audit Log
+
+GUARDA keeps the last 10,000 executed queries in memory: who ran them, on which provider, how long they took and why they failed. This covers `/api/query` (including answers from the cache), `/api/query/stream`, `/api/query/federated` (one entry per side), `/api/query/natural` and `/api/query/async`. Connection settings and results are not recorded.
+
+```bash
+curl -H "x-api-key: $KEY" "http://localhost:4000/api/audit?status=error&count=20"
+curl -H "x-api-key: $KEY" "http://localhost:4000/api/audit/stats?since=2026-01-31T08:00:00Z"
+```
+
+Both routes accept the filters `user`, `provider`, `status` (`ok` or `error`) and `since`. `/api/audit` also accepts `count` (default 50, at most 500).
+
+Queries can contain sensitive values, so what a caller sees depends on the claims of their API key or token:
+
+| Claims | Visible entries |
+|---|---|
+| `org_id` is `"admin"` | All |
+| Any other `org_id` | Those of the same organization |
+| Only a `user_id` | Their own |
+
 ## Integration Testing
 
 GUARDA ships with a full end-to-end integration suite that fires real queries at live Docker containers for each supported provider.
