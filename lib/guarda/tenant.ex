@@ -30,7 +30,7 @@ defmodule Guarda.Tenant do
   In a full implementation, this would check against a database of tenant memberships.
   """
   def authorize_tenant(user_claims, org_id) do
-    user_org = get_user_org(user_claims)
+    user_org = user_org(user_claims)
 
     cond do
       org_id == nil -> :ok
@@ -40,9 +40,10 @@ defmodule Guarda.Tenant do
     end
   end
 
-  defp get_user_org(claims) when is_map(claims) do
+  @doc "Returns the org ID in the claims of a user, or `nil` if there is none."
+  def user_org(claims) when is_map(claims) do
     Map.get(claims, "org_id", Map.get(claims, :org_id))
   end
 
-  defp get_user_org(_), do: nil
+  def user_org(_), do: nil
 end
