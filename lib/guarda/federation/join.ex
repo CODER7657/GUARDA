@@ -14,14 +14,17 @@ defmodule Guarda.Federation.Join do
     * `right` - %{module: Module, config: map, query: term, alias: string}
     * `join_on` - %{left_key: string, right_key: string}
     * `join_type` - :inner | :left | :right (default: :inner)
+    * `caller` - Claims of the user who asked, for the audit log. A side is logged under its
+      `:provider` if it has one, otherwise under its module
   """
-  def execute(left, right, join_on, join_type \\ :inner) do
+  def execute(left, right, join_on, join_type \\ :inner, caller \\ nil) do
     # Execute both queries in parallel
-    left_task = Task.async(fn -> execute_side(left) end)
-    right_task = Task.async(fn -> execute_side(right) end)
+    left_task = Task.async(fn -> execute_side(left, caller) end)
+    right_task = Task.async(fn -> execute_side(right, caller) end)
 
-    left_result = Task.await(left_task, 30_000)
-    right_result = Task.await(right_task, 30_000)
+    # Longer than the timeout of the query itself, so a slow query is logged before we give up.
+    left_result = Task.await(left_task, 35_000)
+    right_result = Task.await(right_task, 35_000)
 
     case {left_result, right_result} do
       {{:ok, left_data}, {:ok, right_data}} ->
@@ -45,7 +48,12 @@ defmodule Guarda.Federation.Join do
     end
   end
 
-  defp execute_side(%{module: module, config: config, query: query}) do
+  defp execute_side(%{module: module, query: query} = side, caller) do
+    provider = Map.get(side, :provider) || inspect(module)
+    Guarda.AuditLog.track(caller, provider, query, fn -> run_side(side) end)
+  end
+
+  defp run_side(%{module: module, config: config, query: query}) do
     case Guarda.ProviderSupervisor.start_provider(module, config) do
       {:ok, pid} ->
         try do
